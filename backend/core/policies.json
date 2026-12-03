@@ -1,0 +1,19 @@
+{
+  "Project": {
+    "view": ["is_member"],
+    "update": ["is_owner"],
+    "delete": ["is_owner"],
+    "create": ["is_member"],
+    "add_member": ["is_owner"],
+    "remove_member": ["is_owner"]
+  },
+  "Task": {
+    "view": ["is_project_member"],
+    "update": ["is_creator_or_assignee"],
+    "delete": ["is_todo_and_project_owner"],
+    "complete": [
+      "has_assignee",
+      "has_required_information"
+    ]
+  }
+}
