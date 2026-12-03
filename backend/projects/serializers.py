@@ -1,3 +1,4 @@
+
 from rest_framework import serializers
 from .models import Project, Task, ProjectMember
 
@@ -19,6 +20,7 @@ class ProjectSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at'
         ]
+
 
 class TaskSerializer(serializers.ModelSerializer):
 
@@ -46,51 +48,51 @@ class TaskSerializer(serializers.ModelSerializer):
             'updated_at',
         ]
 
-def validate(self, attrs):
-    # Find the correct project ID.
-    if self.instance:
-        project_id = self.instance.project_id
-    else:
-        project_id = self.context['view'].kwargs['pk']
+    def validate(self, attrs):
+        # Find the correct project ID.
+        if self.instance:
+            project_id = self.instance.project_id
+        else:
+            project_id = self.context['view'].kwargs['pk']
 
-    # Keep the existing assignee during partial updates.
-    assignee = attrs.get(
-        'assignee',
-        self.instance.assignee if self.instance else None
-    )
+        # Keep the existing assignee during partial updates.
+        assignee = attrs.get(
+            'assignee',
+            self.instance.assignee if self.instance else None
+        )
 
-    # Assignee must belong to this project.
-    if assignee:
-        is_member = ProjectMember.objects.filter(
-            project_id=project_id,
-            user=assignee
-        ).exists()
+        # Assignee must belong to this project.
+        if assignee:
+            is_member = ProjectMember.objects.filter(
+                project_id=project_id,
+                user=assignee
+            ).exists()
 
-        if not is_member:
-            raise serializers.ValidationError({
-                'assignee': 'Assignee must be a member of this project.'
-            })
+            if not is_member:
+                raise serializers.ValidationError({
+                    'assignee': 'Assignee must be a member of this project.'
+                })
 
-    # Check task completion requirements.
-    status = attrs.get(
-        'status',
-        self.instance.status if self.instance else Task.Status.TODO
-    )
+        # Check task completion requirements.
+        status = attrs.get(
+            'status',
+            self.instance.status if self.instance else Task.Status.TODO
+        )
 
-    title = attrs.get(
-        'title',
-        self.instance.title if self.instance else ''
-    )
+        title = attrs.get(
+            'title',
+            self.instance.title if self.instance else ''
+        )
 
-    description = attrs.get(
-        'description',
-        self.instance.description if self.instance else ''
-    )
+        description = attrs.get(
+            'description',
+            self.instance.description if self.instance else ''
+        )
 
-    if status == Task.Status.COMPLETED:
-        if not assignee or not title.strip() or not description.strip():
-            raise serializers.ValidationError(
-                'A task needs an assignee, title and description before completion.'
-            )
+        if status == Task.Status.COMPLETED:
+            if not assignee or not title.strip() or not description.strip():
+                raise serializers.ValidationError(
+                    'A task needs an assignee, title and description before completion.'
+                )
 
-    return attrs
+        return attrs

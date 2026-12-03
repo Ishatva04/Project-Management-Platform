@@ -1,23 +1,25 @@
-from rest_framework import generics
-from rest_framework.permissions import IsAuthenticated
 
-from .serializers import ProjectSerializer,TaskSerializer
-from .services import create_project
-from core.authorization import get_visible_projects
-from core.permissions import ProjectObjectPermission, TaskObjectPermission
-from django.shortcuts import get_object_or_404
-from rest_framework.exceptions import PermissionDenied
-
-from .models import Task, Project, ProjectMember
-from .services import create_task
-from core.authorization import authorize
 from django.contrib.auth import get_user_model
-from rest_framework.views import APIView
-from rest_framework.response import Response
-from rest_framework import status
-from rest_framework.filters import SearchFilter, OrderingFilter
-from .pagination import TaskPagination
 from django.db import transaction
+from django.shortcuts import get_object_or_404
+
+from rest_framework import generics, status
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.filters import SearchFilter, OrderingFilter
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from .models import Project, ProjectMember, Task
+from .pagination import TaskPagination
+from .serializers import ProjectSerializer, TaskSerializer
+from .services import create_project, create_task
+
+from core.authorization import authorize, get_visible_projects
+from core.permissions import ProjectObjectPermission, TaskObjectPermission
+
+
+User = get_user_model()
 
 
 class ProjectListCreateView(generics.ListCreateAPIView):
@@ -31,8 +33,9 @@ class ProjectListCreateView(generics.ListCreateAPIView):
         serializer.instance = create_project(
             owner=self.request.user,
             name=serializer.validated_data['name'],
-            description=serializer.validated_data['description']
+            description=serializer.validated_data.get('description', '')
         )
+
 
 class ProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = ProjectSerializer
@@ -41,12 +44,12 @@ class ProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
     def get_queryset(self):
         return get_visible_projects(self.request.user)
 
+
 class TaskListCreateView(generics.ListCreateAPIView):
     serializer_class = TaskSerializer
     permission_classes = [IsAuthenticated]
 
     filter_backends = [SearchFilter, OrderingFilter]
-
     search_fields = ['title', 'description']
     ordering_fields = ['created_at', 'due_date', 'priority', 'status']
     ordering = ['-created_at']
@@ -102,23 +105,52 @@ class TaskDetailView(generics.RetrieveUpdateDestroyAPIView):
     def perform_update(self, serializer):
         instance = serializer.instance
 
-        # Check the completion policy when marking a task completed.
         new_status = serializer.validated_data.get(
             'status',
             instance.status
         )
 
         if new_status == Task.Status.COMPLETED:
-            for field, value in serializer.validated_data.items():
-                setattr(instance, field, value)
+            # Validate the updated values before saving.
+            updated_values = {
+                'assignee': serializer.validated_data.get(
+                    'assignee', instance.assignee
+                ),
+                'title': serializer.validated_data.get(
+                    'title', instance.title
+                ),
+                'description': serializer.validated_data.get(
+                    'description', instance.description
+                ),
+            }
 
-            if not authorize(
-                self.request.user,
-                "complete",
-                instance
-            ):
+            # Temporarily apply values for the authorization policy.
+            original_values = {
+                'assignee': instance.assignee,
+                'title': instance.title,
+                'description': instance.description,
+            }
+
+            instance.assignee = updated_values['assignee']
+            instance.title = updated_values['title']
+            instance.description = updated_values['description']
+
+            try:
+                allowed = authorize(
+                    self.request.user,
+                    "complete",
+                    instance
+                )
+            finally:
+                # Restore the original in-memory values.
+                instance.assignee = original_values['assignee']
+                instance.title = original_values['title']
+                instance.description = original_values['description']
+
+            if not allowed:
                 raise PermissionDenied(
-                    "A task must have an assignee and all required information before completion."
+                    "A task must have an assignee and all required "
+                    "information before completion."
                 )
 
         serializer.save()
@@ -180,7 +212,10 @@ class ProjectMemberAddView(APIView):
                 "user_id": user.id,
                 "email": user.email
             },
-            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK
+            status=(
+                status.HTTP_201_CREATED
+                if created else status.HTTP_200_OK
+            )
         )
 
 
@@ -214,16 +249,17 @@ class ProjectMemberRemoveView(APIView):
 
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+
 class DashboardStatsView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
         projects = get_visible_projects(request.user)
-
         tasks = Task.objects.filter(project__in=projects)
 
         total_projects = projects.count()
         total_tasks = tasks.count()
+
         completed_tasks = tasks.filter(
             status=Task.Status.COMPLETED
         ).count()
